@@ -31,6 +31,10 @@ import {
 } from "../extensions/renderer/tool/diff/index.ts";
 import { insetComponent } from "../extensions/renderer/tool/result.ts";
 import {
+	resolveDiffPalette,
+	resolveShikiTheme,
+} from "../extensions/renderer/tool/diff/diff-palette.ts";
+import {
 	executeWriteWithMetadata,
 	MAX_COMPARABLE_WRITE_BYTES,
 	MAX_WRITE_METADATA_ENTRIES,
@@ -51,6 +55,37 @@ const theme = {
 function output(component: any, width = 100): string[] {
 	return component.render(width);
 }
+
+test("背景槽位解析失败时按主题外观取 fallback，不再硬编码暗色", () => {
+	// bg token 是终端默认色（system 主题未报告颜色时 getBgAnsi 返回 SGR 49）
+	const defaultBgTheme = (appearance: unknown) => ({
+		appearance,
+		fg: (_c: string, t: string) => t,
+		bg: (_c: string, t: string) => t,
+		getBgAnsi: () => "\x1b[49m",
+		getFgAnsi: () => "\x1b[39m",
+	});
+	assert.equal(resolveShikiTheme(defaultBgTheme("light") as any), "github-light");
+	assert.equal(resolveShikiTheme(defaultBgTheme("dark") as any), "github-dark");
+	// 无声明时用前景文字亮度推断：深色文字 → 亮底
+	assert.equal(
+		resolveShikiTheme({
+			fg: (_c: string, t: string) => t,
+			getBgAnsi: () => "\x1b[49m",
+			getFgAnsi: () => "\x1b[38;2;30;37;42m",
+		} as any),
+		"github-light",
+	);
+	// 亮色主题的 diff 行底应为浅色（RGB 亮度 >= 128），而非暗基底
+	const palette = resolveDiffPalette(defaultBgTheme("light") as any);
+	const m = /48;2;(\d+);(\d+);(\d+)m$/.exec(palette.addRowBgAnsi);
+	assert.ok(m, "addRowBgAnsi 应是 RGB 背景序列");
+	const [r, g, b] = [Number(m![1]), Number(m![2]), Number(m![3])];
+	assert.ok(
+		(r * 299 + g * 587 + b * 114) / 1000 >= 128,
+		`亮色主题 fallback 行底应为浅色，实际 ${r},${g},${b}`,
+	);
+});
 
 test("rich diff routes only successful edit/write results in on mode", () => {
 	for (const mode of ["on", "off"] as const) {

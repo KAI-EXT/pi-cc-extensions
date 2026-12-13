@@ -273,9 +273,27 @@ export function readThemeAnsi(
 	return undefined;
 }
 
+/**
+ * 主题外观：优先读 pi Theme 自带的 appearance，退化用前景文字亮度推断——
+ * 浅色文字是为深底设计的，反之亦然。背景槽位解析失败（bg token 是终端默认色、
+ * 或旧版 pi 缺 getBgAnsi）时，这是亮/暗的唯一可靠信号。
+ */
+function inferThemeAppearance(theme: DiffTheme): "dark" | "light" | undefined {
+	const declared = (theme as { appearance?: unknown }).appearance;
+	if (declared === "dark" || declared === "light") return declared;
+	const textFg = parseAnsiColorCode(readThemeAnsi(theme, "fg", "text"));
+	if (!textFg) return undefined;
+	const luma = (textFg.r * 299 + textFg.g * 587 + textFg.b * 114) / 1000;
+	return luma >= 128 ? "dark" : "light";
+}
+
 export function resolveDiffPalette(theme: DiffTheme): DiffPalette {
-	const fallbackBg = parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolPendingBg")) ??
-		parseAnsiColorCode(readThemeAnsi(theme, "bg", "userMessageBg")) ?? { r: 32, g: 35, b: 42 };
+	const fallbackBg =
+		parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolPendingBg")) ??
+		parseAnsiColorCode(readThemeAnsi(theme, "bg", "userMessageBg")) ??
+		(inferThemeAppearance(theme) === "light"
+			? { r: 255, g: 255, b: 255 }
+			: { r: 32, g: 35, b: 42 });
 	// 删除行用 toolErrorBg 做基底（主题里是 diffDelBg 暗红）；不定义时退回通用基底混 tint。
 	const addBaseBg = parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolSuccessBg")) ?? fallbackBg;
 	const removeBaseBg = parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolErrorBg")) ?? addBaseBg;
@@ -435,7 +453,7 @@ export function resolveShikiTheme(theme: DiffTheme): string {
 		parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolSuccessBg")) ??
 		parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolPendingBg")) ??
 		parseAnsiColorCode(readThemeAnsi(theme, "bg", "userMessageBg"));
-	if (!background) return "github-dark";
+	if (!background) return inferThemeAppearance(theme) === "light" ? "github-light" : "github-dark";
 	const luminance = (background.r * 299 + background.g * 587 + background.b * 114) / 1000;
 	return luminance >= 128 ? "github-light" : "github-dark";
 }
